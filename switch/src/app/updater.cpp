@@ -2,6 +2,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <borealis/core/logger.hpp>
+
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -71,13 +73,18 @@ Release latest() {
                 rel.sha256 = n.value("sha256", "");
             }
             rel.source = "manifest";
-            if (!rel.version.empty() && !rel.nroUrl.empty()) return rel;
+            if (!rel.version.empty() && !rel.nroUrl.empty()) {
+                brls::Logger::info("update: manifest v{} ({} byte, sha256 {})", rel.version, rel.size,
+                                   rel.sha256.substr(0, 16));
+                return rel;
+            }
         }
     } catch (...) {
         // manifest assente o illeggibile (release vecchie): si passa all'API GitHub
     }
 
     // 2) API GitHub (le release senza manifest restano aggiornabili)
+    brls::Logger::info("update: manifest non disponibile, uso l'API GitHub");
     http::Headers h = {{"Accept", "application/vnd.github+json"}, {"User-Agent", "anikku-switch-updater"}};
     http::Response r = http::request("GET", "https://api.github.com/repos/" UPDATE_REPO "/releases/latest", h, "", 20);
     if (r.status == 404) throw http::Error(tr("Nessuna release pubblicata"));
@@ -96,6 +103,7 @@ Release latest() {
         }
     }
     rel.source = "api";
+    brls::Logger::info("update: API GitHub v{}", rel.version);
     return rel;
 }
 

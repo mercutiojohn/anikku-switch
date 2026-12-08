@@ -65,7 +65,7 @@ static std::string prepareSubtitleFonts() {
 #ifdef POC_ROMFS_FONT
     // POC-LOCAL: in Ryujinx non esistono i font di sistema, si usa il CJK incluso in romfs
     for (auto& it : items) {
-        FILE* in = fopen("romfs:/font/PocCJK.ttf", "rb");
+        FILE* in = fopen("romfs:/font/switch_font.ttf", "rb");
         if (!in) break;
         std::string data;
         char buf[65536];

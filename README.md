@@ -33,7 +33,7 @@
 docker run --rm -v "$PWD":/data devkitpro/devkita64 bash /data/switch/scripts/build_switch.sh
 ```
 
-产物：`dist/anikku-switch.nro`。版本号默认 `0.1.0`，可用环境变量覆盖：
+产物：`dist/anikku-switch.nro`，0.1.0 为 **40,301,396 字节（38.4 MiB）**。版本号默认 `0.1.0`，可用环境变量覆盖：
 
 ```bash
 docker run --rm -e APP_VERSION_STRING=0.1.0 -v "$PWD":/data devkitpro/devkita64 \
@@ -95,8 +95,17 @@ switch/scripts/        setup.sh（拉取并打补丁 borealis）、build_switch.
 ## 已知限制
 
 - **libmpv 没有 TLS。** devkitPro / wiliwili 的 `switch-libmpv` 不带 tls/gnutls/openssl，`https://` 地址无法直接打开。P1 已把“所有 https 走本地代理”设为默认策略：`switch/src/net/hls_proxy.cpp` 用 libcurl 取流，播放器只看到 `http://127.0.0.1:48620/…`——HLS 的 playlist/密钥/分片会完整重写，直链 mp4 按 Range 分块转发。**该路径尚未在真机验证**（见下一条）；关掉 *设置 → 播放 → 本地代理* 会导致所有 https 源无法播放。
-- **模拟器无法验证播放。** Ryujinx 的阻塞 socket 实现不完整：代理能监听、能 accept，但读不到请求，mpv 最终报 `Failed to open http://127.0.0.1:…`。因此模拟器里只验证了界面、版本号与“检查更新”，在线播放需在真机复验（P0 报告详见 [docs/poc-report.md](docs/poc-report.md)）。
-- **模拟器还需要额外开关。** Ryujinx 不实现 audctl / lbl 服务，也没有主机系统字体，POC 阶段用 `-DPOC_NO_AUDCTL=ON -DPOC_NO_LBL=ON -DPOC_ROMFS_FONT=ON` 才能启动；正式发布版不开这些开关（真机不需要）。
+- **模拟器无法验证播放。** Ryujinx 的阻塞 socket 实现不完整：代理能监听、能 accept，但读不到请求，mpv 最终报 `Failed to open http://127.0.0.1:…`。因此模拟器里只验证了界面、版本号与“检查更新”，在线播放需在真机复验（P0 报告详见 [docs/poc-report.md](docs/poc-report.md)）。界面可操作的时间：首次运行约 15.6 s、之后约 5.6 s（都含 Ryujinx 自身启动与 shader 编译；真机时间尚未测量）。
+- **模拟器还需要额外开关。** Ryujinx 不实现 audctl / lbl 服务，也没有主机固件里的系统字体，`plInitialize` 会直接把模拟器打崩。要做出能在 Ryujinx 里跑的包，必须带 `POC_ROMFS_FONT=ON`（同时作为环境变量传给 `setup.sh`，它会把 `switch/scripts/poc/` 下的字体与 `pl` 初始化替换版拷进 borealis）以及 `POC_NO_AUDCTL` / `POC_NO_LBL`：
+
+  ```bash
+  docker run --rm -e APP_VERSION_STRING=0.1.0 -e POC_ROMFS_FONT=ON -v "$PWD":/data devkitpro/devkita64 \
+    bash -lc 'cd /data/switch && bash scripts/setup.sh && cmake -B build-switch -DPLATFORM_SWITCH=ON \
+      -DCMAKE_BUILD_TYPE=Release -DPOC_NO_AUDCTL=ON -DPOC_NO_LBL=ON -DPOC_ROMFS_FONT=ON && \
+      make -C build-switch anikku-switch.nro -j$(nproc)'
+  ```
+
+  这个包只能用于界面/更新检查的验证：**不要发布它**，也不要拷到真机（它跳过了系统字体与亮度、音量服务）。正式发布版三个开关全关。
 - **DASH（`.mpd`）暂未适配。** 代理能取到清单，但清单里的相对分片地址无法被重写；目前稳定可用的是 HLS 与直链 mp4。
 - **Cloudflare 拦站点未处理。** 部分中文源（iyf、xiaoxintv）返回 403，属于后续阶段（P3）。
 - **`zh.xfani` 站点已改版**，解析失效，重写安排在 P3。

@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <ctime>
 
+#include <borealis/core/logger.hpp>
+
 #include <sstream>
 
 #include "config.hpp"
@@ -100,6 +102,7 @@ void runCheck(bool manual, int retriesLeft) {
         [manual](updater::Release rel) {
             std::string cur = updater::currentVersion();
             auto& cfg = Config::instance();
+            brls::Logger::info("update: installata v{}, remota v{}", cur, rel.version);
             if (!updater::isNewer(rel.version, cur)) {
                 if (manual) brls::Application::notify(tr("Hai gia' l'ultima versione (v{})", cur));
                 return;

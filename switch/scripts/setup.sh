@@ -22,6 +22,16 @@ if ! grep -q brls_shapeArabic "$LABEL"; then
   sed -i '/^void Label::setText(const std::string& text)$/,/^{$/{s/(const std::string& text)$/(const std::string\& brlsRawText)/;s/^{$/{\n    std::string text = brls_shapeArabic(brlsRawText);/}' "$LABEL"
 fi
 grep -q "brls_shapeArabic(brlsRawText)" "$LABEL" || { echo "patch dell'arabo non applicata"; exit 1; }
+# POC-LOCAL: Ryujinx non ha il firmware della console: plInitialize e plGetSharedFontByType
+# fanno abortire l'emulatore, quindi con POC_ROMFS_FONT=ON si usano i font di romfs e non si
+# apre il servizio pl. Senza l'opzione si ripristinano gli originali, perche' il clone resta
+# sul disco fra una build e l'altra e i file non devono restare patchati.
+POC_FILES="library/lib/platforms/switch/switch_font.cpp library/lib/platforms/switch/switch_wrapper.c"
+if [ "${POC_ROMFS_FONT:-OFF}" = "ON" ]; then
+  for f in $POC_FILES; do cp "scripts/poc/$(basename "$f")" "library/borealis/$f"; done
+else
+  for f in $POC_FILES; do git -C library/borealis checkout -- "$f" 2>/dev/null || true; done
+fi
 # glfw serve solo per la build desktop di prova
 git -C library/borealis submodule update --init --depth 1 library/lib/extern/glfw || true
 echo "borealis pronto"
