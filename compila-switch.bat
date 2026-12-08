@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================
-rem  Compila AnikkuNX.nro su Windows.
+rem  Compila anikku-switch.nro su Windows.
 rem  La prima volta installa MSYS2 + devkitPro (circa 1,5 GB) in
 rem  %LOCALAPPDATA%\AnikkuDev: serve solo una connessione internet.
 rem ============================================================
@@ -44,7 +44,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [4/5] Compilo AnikkuNX.nro...
+echo [4/5] Compilo anikku-switch.nro...
 "%BASH%" -lc "bash \"$(cygpath -u '%~dp0switch\scripts\build_windows.sh')\" build '%~dp0.'" >> "%LOG%" 2>&1
 if errorlevel 1 (
   echo [ERRORE] Compilazione non riuscita. Vedi il log.
@@ -52,6 +52,6 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [5/5] Fatto! Il file e' in: %~dp0dist\AnikkuNX.nro
+echo [5/5] Fatto! Il file e' in: %~dp0dist\anikku-switch.nro
 echo FATTO >> "%LOG%"
 pause

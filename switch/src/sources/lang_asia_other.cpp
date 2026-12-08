@@ -1837,7 +1837,7 @@ class Xfani : public AsiaSource {
         std::vector<std::pair<std::string, std::string>> parts = {{"page", std::to_string(page)}, {"time", std::to_string(t)}, {"key", key}};
         if (!by.empty()) parts.push_back({"by", by});
         parts.push_back({"type", "1"});
-        const std::string boundary = "----AnikkuNXBoundary7MA4YWxkTrZu0gW";
+        const std::string boundary = "----AnikkuSwitchBoundary7MA4YWxkTrZu0gW";
         std::string body;
         for (auto& p : parts)
             body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + p.first + "\"\r\n\r\n" + p.second + "\r\n";

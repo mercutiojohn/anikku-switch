@@ -3,6 +3,15 @@
 Ogni versione ha una sezione `## x.y.z`: il testo viene usato così com'è per la release su GitHub,
 per il messaggio del commit e per la finestra di aggiornamento dentro l'app.
 
+## 0.1.0
+
+Prima versione di Anikku Switch, fork di AnikkuNX 0.6.4 (GPL-3.0).
+
+- Nome, icona e schermata "Informazioni" del nuovo progetto, con autore, licenza e link al codice sorgente
+- Aggiornamento automatico dalle release di anikku-switch: oltre a versione e note ora arrivano anche la dimensione e lo SHA-256 del file, che viene verificato prima di sostituire l'applicazione
+- Nuovo percorso di installazione: `sdmc:/switch/anikku-switch/anikku-switch.nro` (il file di AnikkuNX resta al suo posto e non viene toccato)
+- Impostazioni, libreria, progressi e download in `sdmc:/switch/anikku-switch/`: le impostazioni di AnikkuNX non vengono importate
+
 ## 0.6.4
 
 - Testi arabi: le lettere ora sono collegate tra loro e si leggono da destra a sinistra (titoli, descrizioni, nomi degli episodi e titolo nel player)

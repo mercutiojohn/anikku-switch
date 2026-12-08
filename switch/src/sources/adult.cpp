@@ -629,7 +629,7 @@ class HentaiHaven : public Source {
         std::string bEncoded = crypto::base64Encode(bRaw);
 
         // multipart/form-data
-        const std::string boundary = "----AnikkuNXBoundary7MA4YWxkTrZu0gW";
+        const std::string boundary = "----AnikkuSwitchBoundary7MA4YWxkTrZu0gW";
         std::string body;
         auto addPart = [&](const std::string& name, const std::string& value) {
             body += "--" + boundary + "\r\n";

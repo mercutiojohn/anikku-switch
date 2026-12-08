@@ -2,6 +2,7 @@
 switch/library/borealis/
 # build
 switch/build-switch/
+switch/build-desktop/
 switch/build/
 switch/build_test/
 dist/
