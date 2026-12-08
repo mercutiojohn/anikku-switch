@@ -62,11 +62,25 @@ static std::string prepareSubtitleFonts() {
             if (strcmp(it.name, old) == 0) wanted = true;
         if (!wanted) remove((dir + "/fonts/" + old).c_str());
     }
+#ifdef POC_ROMFS_FONT
+    // POC-LOCAL: in Ryujinx non esistono i font di sistema, si usa il CJK incluso in romfs
+    for (auto& it : items) {
+        FILE* in = fopen("romfs:/font/PocCJK.ttf", "rb");
+        if (!in) break;
+        std::string data;
+        char buf[65536];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), in)) > 0) data.append(buf, n);
+        fclose(in);
+        if (!data.empty()) writeFile(dir + "/fonts/" + it.name, data.data(), data.size());
+    }
+#else
     for (auto& it : items) {
         PlFontData font;
         if (R_FAILED(plGetSharedFontByType(&font, it.type)) || !font.address || !font.size) continue;
         writeFile(dir + "/fonts/" + it.name, font.address, font.size);
     }
+#endif
     // subfont.ttf e' il font di ripiego di libass per i caratteri che il font della console non ha
     // (hindi, arabo, thai, ebraico...): GNU FreeSans + Noto Naskh Arabic uniti in un file, inclusi nell'app
     // (libass collega e ordina da solo le lettere arabe con HarfBuzz/FriBidi). Il latino resta col font della console.

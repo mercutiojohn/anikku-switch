@@ -1,0 +1,7 @@
+649:00:02:08.321 |W| HLE.OsThread.1 ServiceBsd : Blocking socket operations are not yet working properly. Expect network errors.
+651:00:02:38.417 |W| HLE.OsThread.1 ServiceBsd : Blocking socket operations are not yet working properly. Expect network errors.
+665:00:02:46.411 |W| HLE.OsThread.1 ServiceBsd : Blocking socket operations are not yet working properly. Expect network errors.
+667:00:03:09.641 |W| HLE.OsThread.1 ServiceBsd : Blocking socket operations are not yet working properly. Expect network errors.
+656:00:02:38.422 |W| HLE.OsThread.1 ServiceBsd WriteBsdResult: Operation failed with error EPIPE.
+661:00:02:38.425 |W| HLE.OsThread.1 ServiceBsd WriteBsdResult: Operation failed with error EPIPE.
+670:00:03:09.672 |W| HLE.OsThread.1 ServiceBsd WriteBsdResult: Operation failed with error EPROTOTYPE.

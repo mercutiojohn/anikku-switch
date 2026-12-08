@@ -287,7 +287,14 @@ json play(const std::string& token) {
     std::transform(lowerUrl.begin(), lowerUrl.end(), lowerUrl.begin(), [](unsigned char c) { return std::tolower(c); });
     if (Config::instance().hlsProxy && lowerUrl.find("m3u8") != std::string::npos) {
         hlsproxy::setLogFile(Config::instance().configDir() + "/proxy.log");
-        if (hlsproxy::needsProxy(v.url, hh)) {
+#ifdef POC_FORCE_PROXY
+        // POC-LOCAL: l'mpv del portlib devkitPro non ha TLS (nessun handler https), quindi in questa
+        // variante ogni playlist passa dal proxy locale, che scarica con libcurl e serve in http.
+        bool needProxy = true;
+#else
+        bool needProxy = hlsproxy::needsProxy(v.url, hh);
+#endif
+        if (needProxy) {
             std::string local = hlsproxy::wrap(v.url, hh);
             if (!local.empty()) playUrl = local;
         }

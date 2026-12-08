@@ -67,6 +67,26 @@ target_compile_options(${PROJECT_NAME} PRIVATE -ffunction-sections -fdata-sectio
 set(UPDATE_REPO "DiGiTaLAnGeL92/AnikkuNX" CACHE STRING "Repository GitHub delle release")
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     APP_VERSION="${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_ALTER}" UPDATE_REPO="${UPDATE_REPO}")
+# POC-LOCAL: Ryujinx non implementa il servizio audctl e aborta alla richiesta. Attiva solo per le
+# build di verifica in emulatore; la build distribuita (opzione OFF) usa il volume di sistema.
+option(POC_NO_AUDCTL "Disabilita audctl (verifica in Ryujinx)" OFF)
+if (POC_NO_AUDCTL)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE POC_NO_AUDCTL)
+endif ()
+option(POC_NO_LBL "Disabilita la luminosita' di sistema (verifica in Ryujinx)" OFF)
+if (POC_NO_LBL)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE POC_NO_LBL)
+endif ()
+# POC-LOCAL: l'mpv del portlib non ha TLS, quindi ogni HLS passa dal proxy locale (libcurl -> http)
+option(POC_FORCE_PROXY "Manda tutto l'HLS dal proxy locale (verifica in Ryujinx)" OFF)
+if (POC_FORCE_PROXY)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE POC_FORCE_PROXY)
+endif ()
+# POC-LOCAL: Ryujinx non ha i font di sistema della console, si usa il CJK incluso in romfs
+option(POC_ROMFS_FONT "Usa il font CJK da romfs per i sottotitoli (verifica in Ryujinx)" OFF)
+if (POC_ROMFS_FONT)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE POC_ROMFS_FONT)
+endif ()
 target_link_libraries(${PROJECT_NAME} PRIVATE borealis gumbo ${APP_PLATFORM_LIB})
 target_link_options(${PROJECT_NAME} PRIVATE ${APP_PLATFORM_LINK_OPTION})
 

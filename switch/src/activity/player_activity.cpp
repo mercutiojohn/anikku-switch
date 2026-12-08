@@ -374,11 +374,20 @@ void PlayerOverlay::draw(NVGcontext* vg, float x, float y, float width, float he
 
 PlayerActivity::PlayerActivity(PlayRequest r) : req(std::move(r)) {
 #ifdef __SWITCH__
+#ifdef POC_NO_AUDCTL
+    // POC-LOCAL: Ryujinx non implementa il servizio audctl e aborta alla richiesta:
+    // in questa variante il volume resta quello interno di mpv.
+#else
     // volume di sistema (lo stesso dei tasti della console) tramite il servizio audctl
     if (R_SUCCEEDED(audctlInitialize())) {
         systemVolume = true;
         readSystemVolume();
     }
+#endif
+#ifdef POC_NO_LBL
+    // POC-LOCAL: Ryujinx implementa lbl solo in parte (SetCurrentBrightnessSetting aborta):
+    // resta l'oscuramento software del player.
+#else
     // luminosita' dello schermo: servizio lbl (se l'accesso viene negato si usa l'oscuramento software)
     if (R_SUCCEEDED(lblInitialize())) {
         float cur = 1;
@@ -390,6 +399,7 @@ PlayerActivity::PlayerActivity(PlayRequest r) : req(std::move(r)) {
             lblExit();
         }
     }
+#endif
 #endif
 }
 
