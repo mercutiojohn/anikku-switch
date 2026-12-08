@@ -45,6 +45,29 @@ inline Response get(const std::string& url, const Headers& headers = {}, long ti
     return request("GET", url, headers, "", timeout);
 }
 
+/** Risposta di streamGet(): stato e intestazioni, senza il corpo (che va a onData). */
+struct StreamResponse {
+    long status = 0;
+    std::string finalUrl;
+    std::multimap<std::string, std::string> headers;
+
+    std::string header(const std::string& lowerName) const {
+        auto it = headers.find(lowerName);
+        return it == headers.end() ? "" : it->second;
+    }
+};
+
+/**
+ * Come get() ma il corpo viene consegnato a pezzi a onData appena arriva, senza tenerlo in memoria:
+ * serve al proxy locale per i file video diretti (mp4 e simili), dove il file intero non entrerebbe in RAM.
+ * onHeaders riceve stato e intestazioni appena sono complete (prima del primo pezzo di corpo).
+ * onData ritorna false per interrompere (client andato via).
+ */
+StreamResponse streamGet(const std::string& url, const Headers& headers,
+                         const std::function<bool(const char*, size_t)>& onData,
+                         const std::function<void(const StreamResponse&)>& onHeaders = nullptr,
+                         long lowSpeedSeconds = 60, bool headOnly = false);
+
 /** Come get() ma lancia un errore se lo stato non e' 2xx. */
 std::string getText(const std::string& url, const Headers& headers = {}, long timeout = 30);
 

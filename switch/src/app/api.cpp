@@ -6,15 +6,18 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <sys/stat.h>
 
 #include "config.hpp"
 #include "net/http.hpp"
 #include "net/hls_proxy.hpp"
 #include "sources/source.hpp"
+#include "util/crypto.hpp"
 
 namespace api {
 
@@ -213,28 +216,60 @@ json hosterVideos(const std::string& sid, const std::string& episodeUrl, int) {
 
 /**
  * Alcuni siti servono sottotitoli con le virgolette "escapate" come in JSON (\\" e \\'), che il player
- * mostrerebbe cosi' come sono: "Anche oggi e' un \\"giorno\\" perfetto". In quel caso scarichiamo il file,
- * lo ripuliamo e lo passiamo a mpv in memoria (memory://). Altrimenti resta l'URL originale.
+ * mostrerebbe cosi' come sono: "Anche oggi e' un \\"giorno\\" perfetto". In quel caso scarichiamo il file
+ * e lo ripuliamo. Per gli URL https il file viene salvato sulla SD (l'mpv di Switch non ha TLS e non
+ * potrebbe aprirlo da solo); negli altri casi si passa a mpv in memoria (memory://) o l'URL originale.
  */
+static std::string saveSubtitle(const std::string& url, const std::string& text) {
+    std::string ext = ".srt";
+    size_t q = url.find_first_of("?#");
+    std::string path = q == std::string::npos ? url : url.substr(0, q);
+    for (const char* e : {".vtt", ".ass", ".ssa", ".srt", ".ttml"}) {
+        size_t n = strlen(e);
+        if (path.size() > n && path.compare(path.size() - n, n, e) == 0) {
+            ext = e;
+            break;
+        }
+    }
+    std::string dir = dataDir + "/subs", cur;
+    for (size_t i = 0; i < dir.size(); i++) {
+        cur += dir[i];
+        if ((dir[i] == '/' && i > 0 && dir[i - 1] != ':') || i + 1 == dir.size()) mkdir(cur.c_str(), 0777);
+    }
+    std::string file = dir + "/" + crypto::toHex(crypto::sha1(url)).substr(0, 16) + ext;
+    FILE* f = fopen(file.c_str(), "wb");
+    if (!f) return "";
+    size_t n = fwrite(text.data(), 1, text.size(), f);
+    fclose(f);
+    return n == text.size() ? file : "";
+}
+
 static std::string cleanSubtitle(const std::string& url, const http::Headers& headers) {
     if (url.rfind("http", 0) != 0) return url;
     try {
         http::Response r = http::request("GET", url, headers, "", 15);
         if (r.status < 200 || r.status >= 300 || r.body.empty() || r.body.size() > 8 * 1024 * 1024) return url;
         const std::string& b = r.body;
-        if (b.find("\\\"") == std::string::npos && b.find("\\'") == std::string::npos &&
-            b.find("\\/") == std::string::npos)
-            return url;
-        std::string out;
-        out.reserve(b.size());
-        for (size_t i = 0; i < b.size(); i++) {
-            if (b[i] == '\\' && i + 1 < b.size() && (b[i + 1] == '"' || b[i + 1] == '\'' || b[i + 1] == '/')) {
-                out += b[++i];
-                continue;
+        bool escaped = b.find("\\\"") != std::string::npos || b.find("\\'") != std::string::npos ||
+                       b.find("\\/") != std::string::npos;
+        std::string text = b;
+        if (escaped) {
+            text.clear();
+            text.reserve(b.size());
+            for (size_t i = 0; i < b.size(); i++) {
+                if (b[i] == '\\' && i + 1 < b.size() &&
+                    (b[i + 1] == '"' || b[i + 1] == '\'' || b[i + 1] == '/')) {
+                    text += b[++i];
+                    continue;
+                }
+                text += b[i];
             }
-            out += b[i];
         }
-        return "memory://" + out;
+        if (url.rfind("https://", 0) == 0) {
+            std::string local = saveSubtitle(url, text);
+            if (!local.empty()) return local;
+        }
+        return escaped ? "memory://" + text : url;
     } catch (const std::exception&) {
         return url;
     }
@@ -280,24 +315,29 @@ json play(const std::string& token) {
     }
     json subs = json::array(), audio = json::array();
     for (auto& t : v.subtitles) subs.push_back({{"url", cleanSubtitle(t.url, hh)}, {"lang", t.lang}});
-    for (auto& t : v.audio) audio.push_back({{"url", t.url}, {"lang", t.lang}});
-    // segmenti HLS camuffati da immagine: passano dal proxy locale che toglie l'intestazione finta
+    // l'mpv di Switch non ha TLS: tutto cio' che e' https passa dal proxy locale (lo scarica libcurl)
     std::string playUrl = v.url;
     std::string lowerUrl = v.url;
     std::transform(lowerUrl.begin(), lowerUrl.end(), lowerUrl.begin(), [](unsigned char c) { return std::tolower(c); });
-    if (Config::instance().hlsProxy && lowerUrl.find("m3u8") != std::string::npos) {
-        hlsproxy::setLogFile(Config::instance().configDir() + "/proxy.log");
-#ifdef POC_FORCE_PROXY
-        // POC-LOCAL: l'mpv del portlib devkitPro non ha TLS (nessun handler https), quindi in questa
-        // variante ogni playlist passa dal proxy locale, che scarica con libcurl e serve in http.
-        bool needProxy = true;
-#else
-        bool needProxy = hlsproxy::needsProxy(v.url, hh);
-#endif
-        if (needProxy) {
-            std::string local = hlsproxy::wrap(v.url, hh);
-            if (!local.empty()) playUrl = local;
+    bool isHls = lowerUrl.find("m3u8") != std::string::npos;
+    bool tlsProxy = Config::instance().hlsProxy && hlsproxy::needsTlsProxy(v.url);
+    if (Config::instance().hlsProxy) hlsproxy::setLogFile(Config::instance().configDir() + "/proxy.log");
+    if (isHls && (tlsProxy || (Config::instance().hlsProxy && hlsproxy::needsProxy(v.url, hh)))) {
+        // playlist e segmenti: il proxy li riscrive e toglie le intestazioni finte
+        std::string local = hlsproxy::wrap(v.url, hh);
+        if (!local.empty()) playUrl = local;
+    } else if (tlsProxy && !isHls) {
+        // file diretto (mp4/webm/mpd): inoltro a pezzi con il Range del player
+        std::string local = hlsproxy::wrapFile(v.url, hh);
+        if (!local.empty()) playUrl = local;
+    }
+    for (auto& t : v.audio) {
+        std::string u = t.url;
+        if (Config::instance().hlsProxy && hlsproxy::needsTlsProxy(u)) {
+            std::string local = hlsproxy::wrapFile(u, hh);
+            if (!local.empty()) u = local;
         }
+        audio.push_back({{"url", u}, {"lang", t.lang}});
     }
     return {{"title", v.title},
             {"url", playUrl},

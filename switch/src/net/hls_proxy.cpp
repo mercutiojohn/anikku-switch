@@ -105,6 +105,30 @@ std::string proxyUrl(int sid, const std::string& target, bool playlist) {
            "/" + b64enc(target) + (playlist ? ".m3u8" : ".ts");
 }
 
+std::string fileUrl(int sid, const std::string& target) {
+    return "http://127.0.0.1:" + std::to_string(serverPort) + "/f/" + std::to_string(sid) + "/" + b64enc(target);
+}
+
+/** Valore di un'intestazione della richiesta del player (vuoto se assente). */
+std::string requestHeader(const std::string& req, const std::string& lowerName) {
+    std::istringstream in(req);
+    std::string line;
+    std::getline(in, line);  // riga di richiesta
+    while (std::getline(in, line)) {
+        if (line == "\r" || line.empty()) break;
+        size_t colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        std::string name = line.substr(0, colon);
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (name != lowerName) continue;
+        std::string value = line.substr(colon + 1);
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.erase(0, 1);
+        while (!value.empty() && (value.back() == '\r' || value.back() == '\n')) value.pop_back();
+        return value;
+    }
+    return "";
+}
+
 /** Riscrive tutti gli URI della playlist verso il proxy. */
 std::string rewrite(const std::string& body, const std::string& base, int sid) {
     std::istringstream in(body);
@@ -141,13 +165,14 @@ std::string rewrite(const std::string& body, const std::string& base, int sid) {
     return out;
 }
 
-void sendAll(int fd, const std::string& data) {
+bool sendAll(int fd, const std::string& data) {
     size_t off = 0;
     while (off < data.size()) {
         long n = send(fd, data.data() + off, (int)std::min<size_t>(data.size() - off, 64 * 1024), 0);
-        if (n <= 0) return;
+        if (n <= 0) return false;
         off += (size_t)n;
     }
+    return true;
 }
 
 void reply(int fd, int status, const std::string& type, const std::string& body, bool headOnly) {
@@ -156,6 +181,49 @@ void reply(int fd, int status, const std::string& type, const std::string& body,
                        "\r\nConnection: close\r\n\r\n";
     sendAll(fd, head);
     if (!headOnly) sendAll(fd, body);
+}
+
+/**
+ * Inoltro di un file diretto (mp4 e simili): il Range chiesto dal player viene passato alla fonte e il
+ * corpo arriva a pezzi. Serve perche' l'mpv di Switch non ha TLS: senza questo nessun file https si apre.
+ */
+void serveFile(int fd, const std::string& target, const http::Headers& headers, const std::string& range,
+               bool headOnly) {
+    proxyLog("file " + target.substr(0, 120) + (range.empty() ? "" : "  [" + range + "]"));
+    http::Headers h = headers;
+    if (!range.empty()) h.push_back({"Range", range});
+    bool headSent = false;
+    auto sendHead = [&](const http::StreamResponse& r) {
+        if (headSent) return;
+        headSent = true;
+        long st = r.status ? r.status : 502;
+        std::string type = r.header("content-type");
+        if (type.empty()) type = "application/octet-stream";
+        std::string ranges = r.header("accept-ranges");
+        std::string head = "HTTP/1.1 " + std::to_string(st) +
+                           (st == 206 ? " Partial Content" : st == 200 ? " OK" : " Error") + "\r\n";
+        head += "Content-Type: " + type + "\r\n";
+        head += "Accept-Ranges: " + (ranges.empty() ? std::string("bytes") : ranges) + "\r\n";
+        if (!r.header("content-length").empty()) head += "Content-Length: " + r.header("content-length") + "\r\n";
+        if (!r.header("content-range").empty()) head += "Content-Range: " + r.header("content-range") + "\r\n";
+        head += "Connection: close\r\n\r\n";
+        sendAll(fd, head);
+    };
+    try {
+        long long sent = 0;
+        http::streamGet(
+            target, h,
+            [&](const char* d, size_t n) {
+                sent += (long long)n;
+                return sendAll(fd, std::string(d, n));
+            },
+            sendHead, 60, headOnly);
+        if (!headSent) reply(fd, 502, "text/plain", "upstream error", headOnly);
+        proxyLog("  inviati " + std::to_string(sent) + " byte");
+    } catch (const std::exception& e) {
+        proxyLog(std::string("  errore: ") + e.what());
+        if (!headSent) reply(fd, 502, "text/plain", e.what(), headOnly);
+    }
 }
 
 void handleClientImpl(int fd);
@@ -183,9 +251,10 @@ void handleClientImpl(int fd) {
     size_t sp1 = req.find(' '), sp2 = sp1 == std::string::npos ? sp1 : req.find(' ', sp1 + 1);
     std::string path = (sp1 != std::string::npos && sp2 != std::string::npos) ? req.substr(sp1 + 1, sp2 - sp1 - 1) : "";
 
-    // /p/<sid>/<b64>.m3u8  oppure  /s/<sid>/<b64>.ts
+    // /p/<sid>/<b64>.m3u8  /s/<sid>/<b64>.ts  /f/<sid>/<b64>
     bool ok = false;
-    if (path.size() > 4 && path[0] == '/' && (path[1] == 'p' || path[1] == 's') && path[2] == '/') {
+    if (path.size() > 4 && path[0] == '/' && (path[1] == 'p' || path[1] == 's' || path[1] == 'f') &&
+        path[2] == '/') {
         size_t slash = path.find('/', 3);
         if (slash != std::string::npos) {
             int sid = atoi(path.substr(3, slash - 3).c_str());
@@ -193,13 +262,17 @@ void handleClientImpl(int fd) {
             size_t dot = enc.find('.');
             if (dot != std::string::npos) enc = enc.substr(0, dot);
             std::string target = b64dec(enc);
-            proxyLog(std::string(path[1] == 'p' ? "playlist " : "segmento ") + target.substr(0, 120));
             http::Headers headers;
             {
                 std::lock_guard<std::mutex> lock(mtx);
                 auto it = sessions.find(sid);
                 if (it != sessions.end()) headers = it->second;
             }
+            if (path[1] == 'f') {
+                serveFile(fd, target, headers, requestHeader(req, "range"), headOnly);
+                return;
+            }
+            proxyLog(std::string(path[1] == 'p' ? "playlist " : "segmento ") + target.substr(0, 120));
             try {
                 http::Response r;
                 for (int attempt = 0; attempt < 3; attempt++) {
@@ -384,6 +457,25 @@ std::string wrap(const std::string& url, const http::Headers& headers) {
     sessions[sid] = headers;
     while (sessions.size() > 32) sessions.erase(sessions.begin());
     return proxyUrl(sid, url, true);
+}
+
+bool needsTlsProxy(const std::string& url) {
+    std::string lower = url;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
+    return lower.rfind("https://", 0) == 0;
+}
+
+std::string wrapFile(const std::string& url, const http::Headers& headers) {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!ensureServer()) {
+        proxyLog("server non avviato");
+        return "";
+    }
+    proxyLog("nuovo file: " + url.substr(0, 120));
+    int sid = nextSession++;
+    sessions[sid] = headers;
+    while (sessions.size() > 32) sessions.erase(sessions.begin());
+    return fileUrl(sid, url);
 }
 
 }  // namespace hlsproxy

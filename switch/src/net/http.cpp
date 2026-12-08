@@ -163,6 +163,136 @@ Response request(const std::string& method, const std::string& url, const Header
 }
 
 namespace {
+struct StreamCtx {
+    std::function<bool(const char*, size_t)> onData;
+    std::function<void(const StreamResponse&)> onHeaders;
+    StreamResponse* out = nullptr;
+    bool headersSent = false;
+    bool aborted = false;
+    long long sent = 0;
+
+    void fireHeaders() {
+        if (headersSent || !onHeaders) return;
+        headersSent = true;
+        onHeaders(*out);
+    }
+};
+
+size_t streamHeaderCb(char* buffer, size_t size, size_t nitems, void* userdata) {
+    auto* ctx = static_cast<StreamCtx*>(userdata);
+    std::string line(buffer, size * nitems);
+    if (line.rfind("HTTP/", 0) == 0) {  // nuova risposta (redirect): azzera le intestazioni precedenti
+        ctx->out->headers.clear();
+        size_t sp = line.find(' ');
+        ctx->out->status = sp == std::string::npos ? 0 : atol(line.c_str() + sp + 1);
+        ctx->headersSent = false;
+        return size * nitems;
+    }
+    if (line == "\r\n" || line == "\n") {  // fine delle intestazioni
+        // i 3xx sono redirect: le intestazioni buone sono quelle della risposta successiva
+        if (ctx->out->status < 300 || ctx->out->status >= 400) ctx->fireHeaders();
+        return size * nitems;
+    }
+    auto colon = line.find(':');
+    if (colon != std::string::npos) {
+        std::string name = line.substr(0, colon);
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::string value = line.substr(colon + 1);
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.erase(0, 1);
+        while (!value.empty() && (value.back() == '\r' || value.back() == '\n' || value.back() == ' '))
+            value.pop_back();
+        ctx->out->headers.emplace(name, value);
+    }
+    return size * nitems;
+}
+
+size_t streamWriteCb(char* ptr, size_t size, size_t nmemb, void* userdata) {
+    auto* ctx = static_cast<StreamCtx*>(userdata);
+    size_t n = size * nmemb;
+    ctx->fireHeaders();  // se il server non manda la riga vuota, la testa parte col primo pezzo
+    if (!ctx->onData(ptr, n)) {
+        ctx->aborted = true;
+        return 0;  // interrompe il trasferimento
+    }
+    ctx->sent += (long long)n;
+    return n;
+}
+}  // namespace
+
+StreamResponse streamGet(const std::string& url, const Headers& headers,
+                         const std::function<bool(const char*, size_t)>& onData,
+                         const std::function<void(const StreamResponse&)>& onHeaders, long lowSpeedSeconds,
+                         bool headOnly) {
+    StreamResponse out;
+    auto attempt = [&](bool insecure) {
+        CURL* curl = curl_easy_init();
+        if (!curl) throw Error(tr("curl non disponibile"));
+        out = StreamResponse();
+        StreamCtx ctx;
+        ctx.onData = onData;
+        ctx.onHeaders = onHeaders;
+        ctx.out = &out;
+        struct curl_slist* list = nullptr;
+        for (auto& h : headers) list = curl_slist_append(list, (h.first + ": " + h.second).c_str());
+        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        if (list) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
+        if (share) curl_easy_setopt(curl, CURLOPT_SHARE, share);
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, DEFAULT_UA);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, streamWriteCb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, streamHeaderCb);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &ctx);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+        // niente CURLOPT_TIMEOUT: un video dura quanto dura, ci si ferma solo se il flusso si blocca
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 512L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, lowSpeedSeconds);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
+        // nessuna codifica accettata: con i Range un corpo compresso non si potrebbe inoltrare
+        curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, nullptr);
+        if (headOnly) curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+        if (insecure) {
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+            curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+        } else if (!caBundle.empty()) {
+            curl_easy_setopt(curl, CURLOPT_CAINFO, caBundle.c_str());
+        }
+        CURLcode rc = curl_easy_perform(curl);
+        if (rc == CURLE_OK || ctx.aborted || out.status > 0) {
+            char* eff = nullptr;
+            curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &eff);
+            out.finalUrl = eff ? eff : url;
+        }
+        curl_slist_free_all(list);
+        curl_easy_cleanup(curl);
+        return std::make_pair(rc, ctx.sent);
+    };
+
+    std::string host = hostOf(url);
+    bool insecure = isInsecureHost(host);
+    auto r = attempt(insecure);
+    // il certificato si verifica prima del corpo: se nessun byte e' partito si puo' ripetere senza verifica
+    if (!insecure && r.second == 0 &&
+        (r.first == CURLE_PEER_FAILED_VERIFICATION || r.first == CURLE_SSL_CACERT_BADFILE ||
+         r.first == CURLE_SSL_ISSUER_ERROR)) {
+        {
+            std::lock_guard<std::mutex> lock(insecureMutex);
+            insecureHosts.insert(host);
+        }
+        r = attempt(true);
+    }
+    if (r.first != CURLE_OK && out.status == 0) {
+        if (r.first == CURLE_COULDNT_RESOLVE_HOST)
+            throw Error(tr("Sito non raggiungibile ({}): e' cambiato dominio?", host));
+        if (r.first == CURLE_OPERATION_TIMEDOUT) throw Error(tr("Il sito {} non risponde (timeout)", host));
+        if (r.first == CURLE_COULDNT_CONNECT) throw Error(tr("Connessione a {} rifiutata", host));
+        throw Error(tr("Errore di rete: {}", curl_easy_strerror(r.first)));
+    }
+    return out;
+}
+
+namespace {
 struct DownloadCtx {
     FILE* file = nullptr;
     std::function<bool(long long, long long)> progress;

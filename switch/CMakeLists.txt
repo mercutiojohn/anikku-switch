@@ -87,11 +87,6 @@ option(POC_NO_LBL "Disabilita la luminosita' di sistema (verifica in Ryujinx)" O
 if (POC_NO_LBL)
     target_compile_definitions(${PROJECT_NAME} PRIVATE POC_NO_LBL)
 endif ()
-# POC-LOCAL: l'mpv del portlib non ha TLS, quindi ogni HLS passa dal proxy locale (libcurl -> http)
-option(POC_FORCE_PROXY "Manda tutto l'HLS dal proxy locale (verifica in Ryujinx)" OFF)
-if (POC_FORCE_PROXY)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE POC_FORCE_PROXY)
-endif ()
 # POC-LOCAL: Ryujinx non ha i font di sistema della console, si usa il CJK incluso in romfs
 option(POC_ROMFS_FONT "Usa il font CJK da romfs per i sottotitoli (verifica in Ryujinx)" OFF)
 if (POC_ROMFS_FONT)

@@ -120,8 +120,9 @@ void MainActivity::onContentAvailable() {
     std::string notice = Config::instance().crashNotice;
     Config::instance().crashNotice.clear();
     if (!notice.empty()) {
-        std::string text = tr("L'app si e' chiusa durante la riproduzione. Ho disattivato il proxy per gli stream "
-                              "camuffati (Impostazioni > Riproduzione): se il problema sparisce, era quella la causa.");
+        std::string text = tr("L'app si e' chiusa durante la riproduzione. Ho disattivato il proxy locale "
+                              "(Impostazioni > Riproduzione): senza proxy gli stream https non si aprono. "
+                              "Riattivalo se il problema non si ripete.");
         brls::delay(800, [text] {
             auto* d = new brls::Dialog(text);
             d->addButton(tr("OK"), [] {});
@@ -505,7 +506,7 @@ SettingsTab::SettingsTab() {
     }
 
     auto* proxy = new brls::BooleanCell();
-    proxy->init(tr("Ripara gli stream con segmenti camuffati (proxy locale)"), cfg.hlsProxy, [](bool on) {
+    proxy->init(tr("Proxy locale per gli stream https (serve per riprodurre online)"), cfg.hlsProxy, [](bool on) {
         Config::instance().hlsProxy = on;
         Config::instance().save();
     });
