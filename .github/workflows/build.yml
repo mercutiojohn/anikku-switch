@@ -1,4 +1,8 @@
-name: Build AnikkuNX
+name: Build
+
+# Ogni push compila il .nro e lo allega alla run; un tag v* pubblica la release
+# con il .nro, il manifest update.json (usato dall'aggiornamento dentro l'app) e
+# le versioni esatte degli strumenti usati.
 
 on:
   push:
@@ -10,31 +14,119 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # Toolchain fissata: per bloccare l'immagine a un digest preciso impostare la
+  # variabile di repository DKP_IMAGE (Settings > Variables), es.
+  #   devkitpro/devkita64@sha256:...
+  DKP_IMAGE: ${{ vars.DKP_IMAGE || 'devkitpro/devkita64:latest' }}
+  NRO: anikku-switch.nro
+
 jobs:
   switch:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # git describe per la versione delle build senza tag
 
-      - name: Build AnikkuNX.nro
-        run: docker run --rm -v "$PWD":/data devkitpro/devkita64 bash /data/switch/scripts/build_switch.sh
+      - name: Versione (tag vX.Y.Z oppure X.Y.Z-dev+sha)
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            BASE="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)"
+            echo "version=${BASE:-0.0.0}-dev+$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+      - name: Toolchain (immagine, pacchetti, commit borealis)
+        run: |
+          mkdir -p dist
+          docker pull "$DKP_IMAGE"
+          DIGEST="$(docker image inspect --format '{{join .RepoDigests " "}}' "$DKP_IMAGE" 2>/dev/null || true)"
+          echo "image: ${DIGEST:-$DKP_IMAGE}" > dist/toolchain.txt
+          docker run --rm "$DKP_IMAGE" bash -c 'dkp-pacman -Q | sort' >> dist/toolchain.txt
+          echo "borealis: $(sed -n 's/^BOREALIS_COMMIT=//p' switch/scripts/setup.sh)" >> dist/toolchain.txt
+          echo "wiliwili: $(grep -o 'switch-\(libmpv\|ffmpeg\)-[^"]*\.pkg\.tar\.zst' switch/scripts/build_switch.sh | tr '\n' ' ')" >> dist/toolchain.txt
+          cat dist/toolchain.txt
+
+      - name: Compila ${{ env.NRO }}
+        env:
+          APP_VERSION_STRING: ${{ steps.ver.outputs.version }}
+        run: docker run --rm -e APP_VERSION_STRING -v "$PWD":/data "$DKP_IMAGE" bash /data/switch/scripts/build_switch.sh
+
+      - name: Dimensione e impronta
+        run: |
+          ls -l "dist/$NRO"
+          sha256sum "dist/$NRO" | tee dist/$NRO.sha256
+          {
+            echo "### anikku-switch ${{ steps.ver.outputs.version }}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| file | \`$NRO\` |"
+            echo "| dimensione | $(stat -c %s "dist/$NRO") byte |"
+            echo "| sha256 | \`$(sha256sum "dist/$NRO" | cut -d' ' -f1)\` |"
+            echo "| toolchain | \`$DKP_IMAGE\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Note della release (da CHANGELOG.md)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Anikku Switch $GITHUB_REF_NAME" > notes.md
+          cat notes.md
+
+      - name: Manifest update.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          version, tag, repo = os.environ["VERSION"], os.environ["GITHUB_REF_NAME"], os.environ["GITHUB_REPOSITORY"]
+          nro = os.path.join("dist", "anikku-switch.nro")
+          with open(nro, "rb") as f:
+              sha = hashlib.file_digest(f, "sha256").hexdigest()
+          with open("notes.md", encoding="utf-8") as f:
+              notes = f.read().strip()
+          manifest = {
+              "version": version,
+              "tag": tag,
+              "notes": notes,
+              "nro": {
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/anikku-switch.nro",
+                  "size": os.path.getsize(nro),
+                  "sha256": sha,
+              },
+          }
+          with open("dist/update.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          print(json.dumps(manifest, ensure_ascii=False, indent=2)[:600])
+          PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AnikkuNX-nro
-          path: dist/AnikkuNX.nro
+          name: anikku-switch-nro
+          path: |
+            dist/${{ env.NRO }}
+            dist/update.json
+            dist/toolchain.txt
+          if-no-files-found: error
 
-      - name: Release notes from CHANGELOG.md
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          VER="${GITHUB_REF_NAME#v}"
-          awk -v v="$VER" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "AnikkuNX $GITHUB_REF_NAME" > notes.md
-          cat notes.md
-
-      - name: Publish release
+      - name: Pubblica la release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/AnikkuNX.nro
+          files: |
+            dist/anikku-switch.nro
+            dist/update.json
+            dist/toolchain.txt
           body_path: notes.md
+          fail_on_unmatched_files: true
