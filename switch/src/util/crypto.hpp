@@ -11,6 +11,8 @@ namespace crypto {
 std::string md5(const std::string& data);
 std::string sha1(const std::string& data);
 std::string sha256(const std::string& data);
+/** SHA-256 (hex) di un file letto a blocchi (verifica dei .nro scaricati). "" se il file non si legge. */
+std::string sha256File(const std::string& path);
 std::string hmacSha256(const std::string& key, const std::string& data);
 
 /** AES-128/192/256 CBC. Con pkcs7=true rimuove/aggiunge il padding PKCS#5/7. */

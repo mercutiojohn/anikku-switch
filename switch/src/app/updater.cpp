@@ -2,12 +2,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <vector>
 
 #include "net/http.hpp"
+#include "util/crypto.hpp"
 #include "util/i18n.hpp"
 
 #ifdef __SWITCH__
@@ -18,13 +20,13 @@
 #define APP_VERSION "0.0.0"
 #endif
 #ifndef UPDATE_REPO
-#define UPDATE_REPO "DiGiTaLAnGeL92/AnikkuNX"
+#define UPDATE_REPO "mercutiojohn/anikku-switch"
 #endif
 
 namespace updater {
 
 namespace {
-std::string nroPath = "sdmc:/switch/AnikkuNX/AnikkuNX.nro";
+std::string nroPath = "sdmc:/switch/anikku-switch/anikku-switch.nro";
 
 std::vector<int> parts(std::string v) {
     if (!v.empty() && (v[0] == 'v' || v[0] == 'V')) v = v.substr(1);
@@ -42,7 +44,7 @@ std::string currentVersion() { return APP_VERSION; }
 bool isNewer(const std::string& a, const std::string& b) { return parts(a) > parts(b); }
 
 void setAppPath(const std::string& argv0) {
-    // hbloader passa il percorso completo, es. "sdmc:/switch/AnikkuNX/AnikkuNX.nro"
+    // hbloader passa il percorso completo, es. "sdmc:/switch/anikku-switch/anikku-switch.nro"
     if (argv0.rfind("sdmc:/", 0) == 0 && argv0.size() > 4 && argv0.substr(argv0.size() - 4) == ".nro")
         nroPath = argv0;
 }
@@ -50,7 +52,33 @@ void setAppPath(const std::string& argv0) {
 std::string appPath() { return nroPath; }
 
 Release latest() {
-    http::Headers h = {{"Accept", "application/vnd.github+json"}, {"User-Agent", "AnikkuNX-updater"}};
+    // 1) manifest della release: un solo file con versione, URL, dimensione e sha256.
+    //    URL stabile: GitHub redirige ".../releases/latest/download/update.json" all'ultima release.
+    try {
+        http::Headers h = {{"Accept", "application/json"}, {"User-Agent", "anikku-switch-updater"}};
+        http::Response r =
+            http::request("GET", "https://github.com/" UPDATE_REPO "/releases/latest/download/update.json", h, "", 20);
+        if (r.status >= 200 && r.status < 300) {
+            auto j = nlohmann::json::parse(r.body);
+            Release rel;
+            rel.version = j.value("version", "");
+            rel.tag = j.value("tag", rel.version.empty() ? "" : "v" + rel.version);
+            rel.notes = j.value("notes", "");
+            if (j.contains("nro") && j["nro"].is_object()) {
+                const auto& n = j["nro"];
+                rel.nroUrl = n.value("url", "");
+                rel.size = n.value("size", 0LL);
+                rel.sha256 = n.value("sha256", "");
+            }
+            rel.source = "manifest";
+            if (!rel.version.empty() && !rel.nroUrl.empty()) return rel;
+        }
+    } catch (...) {
+        // manifest assente o illeggibile (release vecchie): si passa all'API GitHub
+    }
+
+    // 2) API GitHub (le release senza manifest restano aggiornabili)
+    http::Headers h = {{"Accept", "application/vnd.github+json"}, {"User-Agent", "anikku-switch-updater"}};
     http::Response r = http::request("GET", "https://api.github.com/repos/" UPDATE_REPO "/releases/latest", h, "", 20);
     if (r.status == 404) throw http::Error(tr("Nessuna release pubblicata"));
     if (r.status < 200 || r.status >= 300) throw http::Error("GitHub: HTTP " + std::to_string(r.status));
@@ -67,6 +95,7 @@ Release latest() {
             break;
         }
     }
+    rel.source = "api";
     return rel;
 }
 
@@ -78,11 +107,11 @@ void install(const Release& r, std::function<bool(float)> progress) {
                              if (total <= 0) total = r.size;
                              return progress ? progress(total > 0 ? (float)now / (float)total : 0.f) : true;
                          });
-    installLocalFile(tmp, r.size);
+    installLocalFile(tmp, r.size, r.sha256);
 }
 
-void installLocalFile(const std::string& tmp, long long expectedSize) {
-    // controlli: dimensione e firma "NRO0" all'offset 0x10
+void installLocalFile(const std::string& tmp, long long expectedSize, const std::string& expectedSha256) {
+    // controlli: firma "NRO0" all'offset 0x10, dimensione e impronta SHA-256 dichiarate nella release
     FILE* f = fopen(tmp.c_str(), "rb");
     if (!f) throw http::Error(tr("File scaricato non leggibile"));
     char magic[4] = {0};
@@ -94,6 +123,15 @@ void installLocalFile(const std::string& tmp, long long expectedSize) {
     if (n != 4 || std::memcmp(magic, "NRO0", 4) != 0 || (expectedSize > 0 && size != expectedSize)) {
         std::remove(tmp.c_str());
         throw http::Error(tr("Il file scaricato non e' valido, riprova"));
+    }
+    if (!expectedSha256.empty()) {
+        std::string got = crypto::sha256File(tmp);
+        std::string want = expectedSha256;
+        for (auto& c : want) c = (char)std::tolower((unsigned char)c);
+        if (got != want) {
+            std::remove(tmp.c_str());
+            throw http::Error(tr("Controllo di integrita' fallito (sha256), riprova"));
+        }
     }
 
     // Il .nro in esecuzione resta aperto finche' e' montata la sua romfs (font, traduzioni, certificati):
