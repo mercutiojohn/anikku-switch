@@ -92,6 +92,12 @@ option(POC_ROMFS_FONT "Usa il font CJK da romfs per i sottotitoli (verifica in R
 if (POC_ROMFS_FONT)
     target_compile_definitions(${PROJECT_NAME} PRIVATE POC_ROMFS_FONT)
 endif ()
+# POC-LOCAL: cattura schermo dal lato app (glReadPixels -> file su SD) per le prove visive,
+# cosi' non serve il permesso di cattura schermo del sistema host
+option(POC_SCREENSHOT "Cattura schermo nelle build di verifica" OFF)
+if (POC_SCREENSHOT)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE POC_SCREENSHOT)
+endif ()
 target_link_libraries(${PROJECT_NAME} PRIVATE borealis gumbo ${APP_PLATFORM_LIB})
 target_link_options(${PROJECT_NAME} PRIVATE ${APP_PLATFORM_LINK_OPTION})
 

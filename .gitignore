@@ -13,3 +13,4 @@ log-fonti/
 *.tgz
 lingue-da-provare.txt
 testlog/
+switch/build-release/

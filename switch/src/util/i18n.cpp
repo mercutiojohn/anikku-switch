@@ -3,6 +3,7 @@
 #include <borealis.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cstdio>
 #include <fstream>
 #include <unordered_map>
 
@@ -38,6 +39,20 @@ namespace i18n {
 void init() {
     // es. "it", "en-US", "zh-Hans", "pt-BR"
     std::string locale = brls::Application::getLocale();
+#ifdef POC_SCREENSHOT
+    // Solo per le catture: in Ryujinx setGetSystemLanguage riesce ma restituisce un codice vuoto,
+    // quindi la lingua finisce sul default invece che su quella impostata nell'emulatore.
+    // Un file sulla SD permette di catturare la stessa build in piu' lingue.
+    if (FILE* f = fopen("sdmc:/switch/anikku-switch/locale.txt", "r")) {
+        char buf[32] = {0};
+        if (fgets(buf, sizeof(buf), f)) {
+            std::string s(buf);
+            while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+            if (!s.empty()) locale = s;
+        }
+        fclose(f);
+    }
+#endif
     std::string code = locale.substr(0, locale.find('-'));
     if (locale.rfind("zh", 0) == 0) code = (locale.find("Hant") != std::string::npos || locale.find("TW") != std::string::npos) ? "zh-Hant" : "zh-Hans";
     if (code.empty() || code == "it") {

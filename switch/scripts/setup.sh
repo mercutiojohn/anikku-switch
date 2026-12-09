@@ -22,6 +22,15 @@ if ! grep -q brls_shapeArabic "$LABEL"; then
   sed -i '/^void Label::setText(const std::string& text)$/,/^{$/{s/(const std::string& text)$/(const std::string\& brlsRawText)/;s/^{$/{\n    std::string text = brls_shapeArabic(brlsRawText);/}' "$LABEL"
 fi
 grep -q "brls_shapeArabic(brlsRawText)" "$LABEL" || { echo "patch dell'arabo non applicata"; exit 1; }
+# Cattura schermo (POC_SCREENSHOT): borealis chiama un hook debole subito prima di presentare
+# il fotogramma; l'app lo definisce in src/util/screenshot.cpp. Senza quell'opzione il simbolo
+# resta vuoto e non cambia nulla nella build distribuita.
+APPCPP=library/borealis/library/lib/core/application.cpp
+if ! grep -q brls_capture_hook "$APPCPP"; then
+  sed -i '0,/^namespace brls/s//extern "C" __attribute__((weak)) void brls_capture_hook() {}\n\nnamespace brls/' "$APPCPP"
+  sed -i 's/^\( *\)nvgEndFrame(Application::getNVGContext());/\1nvgEndFrame(Application::getNVGContext());\n\1brls_capture_hook();/' "$APPCPP"
+fi
+grep -q "brls_capture_hook();" "$APPCPP" || { echo "patch della cattura non applicata"; exit 1; }
 # POC-LOCAL: Ryujinx non ha il firmware della console: plInitialize e plGetSharedFontByType
 # fanno abortire l'emulatore, quindi con POC_ROMFS_FONT=ON si usano i font di romfs e non si
 # apre il servizio pl. Senza l'opzione si ripristinano gli originali, perche' il clone resta

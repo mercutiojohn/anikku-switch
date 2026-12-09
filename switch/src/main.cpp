@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "activity/main_activity.hpp"
+#include "activity/home_activity.hpp"
 #include "app/api.hpp"
 #include "app/downloads.hpp"
 #include "config.hpp"
@@ -78,7 +78,7 @@ int main(int argc, char* argv[]) {
     brls::getStyle().addMetric("brls/sidebar/padding_left", 30);
     brls::getStyle().addMetric("brls/sidebar/padding_right", 20);
 
-    brls::Application::pushActivity(new MainActivity());
+    brls::Application::pushActivity(new HomeActivity());
 
     while (brls::Application::mainLoop())
         ;

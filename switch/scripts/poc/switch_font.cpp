@@ -37,11 +37,19 @@ void SwitchFontLoader::loadFonts()
     if (!Application::loadFontFromFile(FONT_REGULAR, "romfs:/font/FreeSans.ttf"))
         Logger::error("switch: could not load romfs:/font/FreeSans.ttf");
 
-    // cinese semplificato: font custom sulla SD se presente, altrimenti switch_font.ttf (romfs)
+    // cinese semplificato: font custom sulla SD se presente, altrimenti switch_font.ttf (romfs).
+    // switch_font.ttf e' un sottoinsieme giapponese: senza un font cinese vero i caratteri
+    // semplificati (药, 呢) escono come quadratini. Su hardware il font arriva dalla console.
+    static const char* SD_FONT = "sdmc:/switch/anikku-switch/font.ttf";
     if (access(USER_FONT_PATH.c_str(), F_OK) != -1)
     {
         brls::Logger::info("Load custom font: {}", USER_FONT_PATH);
         this->loadFontFromFile(FONT_CHINESE_SIMPLIFIED, USER_FONT_PATH);
+    }
+    else if (access(SD_FONT, F_OK) != -1)
+    {
+        brls::Logger::info("Load custom font from SD: {}", SD_FONT);
+        this->loadFontFromFile(FONT_CHINESE_SIMPLIFIED, SD_FONT);
     }
     else if (!Application::loadFontFromFile(FONT_CHINESE_SIMPLIFIED, "romfs:/font/switch_font.ttf"))
         Logger::error("switch: could not load romfs:/font/switch_font.ttf");
